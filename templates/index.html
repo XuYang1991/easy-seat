@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Easy Seat - 座位抽签</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: linear-gradient(135deg, #0f0c29, #302b63, #24243e);
+            color: #fff;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .container {
+            width: 100%;
+            max-width: 600px;
+            padding: 20px;
+        }
+        h1 {
+            text-align: center;
+            font-size: 28px;
+            margin: 20px 0;
+            background: linear-gradient(90deg, #f7971e, #ffd200);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .section { display: none; }
+        .section.active { display: block; }
+
+        /* Join Form */
+        .join-form {
+            background: rgba(255,255,255,0.1);
+            border-radius: 16px;
+            padding: 30px;
+            backdrop-filter: blur(10px);
+            margin-bottom: 20px;
+        }
+        .join-form input {
+            width: 100%;
+            padding: 14px 16px;
+            border: 2px solid rgba(255,255,255,0.2);
+            border-radius: 10px;
+            background: rgba(255,255,255,0.05);
+            color: #fff;
+            font-size: 18px;
+            outline: none;
+            margin-bottom: 12px;
+        }
+        .join-form input::placeholder { color: rgba(255,255,255,0.4); }
+        .join-form input:focus { border-color: #ffd200; }
+        .btn {
+            width: 100%;
+            padding: 14px;
+            border: none;
+            border-radius: 10px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #f7971e, #ffd200);
+            color: #1a1a2e;
+        }
+        .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 4px 20px rgba(255,210,0,0.4); }
+        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; box-shadow: none; }
+
+        /* Participant List */
+        .participant-list {
+            background: rgba(255,255,255,0.05);
+            border-radius: 12px;
+            padding: 20px;
+            margin-top: 16px;
+        }
+        .participant-list h3 { margin-bottom: 12px; color: #ffd200; font-size: 16px; }
+        .participant-item {
+            display: flex;
+            align-items: center;
+            padding: 8px 12px;
+            margin: 4px 0;
+            background: rgba(255,255,255,0.05);
+            border-radius: 8px;
+            font-size: 16px;
+        }
+        .participant-item .dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: #4ade80;
+            margin-right: 10px;
+        }
+        .participant-item .order-badge {
+            margin-left: auto;
+            background: linear-gradient(135deg, #f7971e, #ffd200);
+            color: #1a1a2e;
+            width: 28px; height: 28px;
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: bold; font-size: 14px;
+        }
+
+        /* Waiting message */
+        .waiting-msg {
+            text-align: center;
+            padding: 20px;
+            font-size: 18px;
+            color: rgba(255,255,255,0.7);
+        }
+        .waiting-msg .highlight {
+            color: #ffd200;
+            font-weight: bold;
+        }
+
+        /* Lottery Animation Overlay */
+        .lottery-overlay {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(15, 12, 41, 0.95);
+            z-index: 1000;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .lottery-overlay.active { display: flex; }
+        .lottery-title {
+            font-size: 28px;
+            font-weight: bold;
+            margin-bottom: 30px;
+            background: linear-gradient(90deg, #f7971e, #ffd200);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .lottery-cards {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 12px;
+            width: 100%;
+            max-width: 400px;
+        }
+        @media (min-width: 500px) {
+            .lottery-cards { grid-template-columns: repeat(4, 1fr); }
+        }
+        .lottery-card {
+            background: rgba(255,255,255,0.08);
+            border: 2px solid rgba(255,255,255,0.15);
+            border-radius: 12px;
+            padding: 16px 8px;
+            text-align: center;
+            transition: all 0.3s;
+            position: relative;
+            overflow: hidden;
+        }
+        .lottery-card .card-name {
+            font-size: 14px;
+            color: rgba(255,255,255,0.8);
+            margin-bottom: 8px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .lottery-card .card-number {
+            font-size: 36px;
+            font-weight: bold;
+            color: #fff;
+            font-family: "Courier New", monospace;
+        }
+        .lottery-card.revealing {
+            border-color: #ffd200;
+            box-shadow: 0 0 30px rgba(255,210,0,0.4);
+            transform: scale(1.08);
+        }
+        .lottery-card.revealed {
+            border-color: #4ade80;
+            background: rgba(74,222,128,0.1);
+        }
+        .lottery-card.revealed .card-number {
+            background: linear-gradient(135deg, #f7971e, #ffd200);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        @keyframes numberPulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+            100% { transform: scale(1); }
+        }
+        .lottery-card.revealed .card-number {
+            animation: numberPulse 0.5s ease;
+        }
+
+        /* Seat Selection */
+        .seat-section { margin-top: 20px; }
+        .turn-info {
+            text-align: center;
+            padding: 16px;
+            margin-bottom: 20px;
+            border-radius: 12px;
+            font-size: 18px;
+        }
+        .turn-info.my-turn {
+            background: linear-gradient(135deg, rgba(247,151,30,0.3), rgba(255,210,0,0.3));
+            border: 2px solid #ffd200;
+            animation: pulseGlow 2s infinite;
+        }
+        .turn-info.other-turn {
+            background: rgba(255,255,255,0.05);
+        }
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 5px rgba(255,210,0,0.2); }
+            50% { box-shadow: 0 0 20px rgba(255,210,0,0.4); }
+        }
+
+        .seat-layout {
+            background: rgba(255,255,255,0.05);
+            border-radius: 16px;
+            padding: 24px 12px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0;
+        }
+        .side-label {
+            color: rgba(255,255,255,0.35);
+            font-size: 13px;
+            letter-spacing: 6px;
+            user-select: none;
+            padding: 8px 0;
+        }
+        .seat-col {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+        .table-divider {
+            flex-shrink: 0;
+            width: 2px;
+            align-self: stretch;
+            background: linear-gradient(180deg, transparent, rgba(255,255,255,0.2), transparent);
+            position: relative;
+        }
+        .table-divider-label {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            writing-mode: vertical-rl;
+            text-orientation: upright;
+            color: rgba(255,255,255,0.2);
+            font-size: 12px;
+            letter-spacing: 4px;
+            background: rgba(15, 12, 41, 0.9);
+            padding: 4px 0;
+        }
+        .seat-rows-wrapper {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex: 1;
+            justify-content: center;
+        }
+        .seat-col-label {
+            writing-mode: vertical-rl;
+            text-orientation: upright;
+            color: rgba(255,255,255,0.3);
+            font-size: 11px;
+            letter-spacing: 3px;
+            flex-shrink: 0;
+            user-select: none;
+            padding-left: 4px;
+        }
+        .seat {
+            width: 64px;
+            height: 72px;
+            border-radius: 10px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: default;
+            transition: all 0.3s;
+            border: 2px solid transparent;
+            position: relative;
+        }
+        .seat .seat-label { font-size: 11px; color: rgba(255,255,255,0.5); margin-bottom: 2px; }
+        .seat .seat-name {
+            font-size: 11px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 56px;
+        }
+        .seat--available {
+            background: rgba(59,130,246,0.2);
+            border-color: rgba(59,130,246,0.5);
+        }
+        .seat--clickable {
+            background: rgba(59,130,246,0.3);
+            border-color: #3b82f6;
+            cursor: pointer;
+        }
+        .seat--clickable:hover {
+            background: rgba(59,130,246,0.5);
+            transform: translateY(-3px);
+            box-shadow: 0 4px 15px rgba(59,130,246,0.4);
+        }
+        .seat--occupied {
+            background: rgba(74,222,128,0.15);
+            border-color: rgba(74,222,128,0.4);
+        }
+        .seat--mine {
+            background: rgba(255,210,0,0.2);
+            border-color: #ffd200;
+            box-shadow: 0 0 10px rgba(255,210,0,0.3);
+        }
+        .seat--disabled {
+            background: rgba(255,255,255,0.03);
+            border-color: rgba(255,255,255,0.08);
+        }
+
+        /* Result */
+        .result-title {
+            text-align: center;
+            font-size: 24px;
+            margin: 20px 0;
+            color: #4ade80;
+        }
+
+        /* Order list in selecting/done phase */
+        .order-list {
+            background: rgba(255,255,255,0.05);
+            border-radius: 12px;
+            padding: 16px;
+            margin-bottom: 16px;
+        }
+        .order-list h3 { color: #ffd200; margin-bottom: 10px; font-size: 15px; }
+        .order-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 10px;
+            margin: 3px;
+            border-radius: 20px;
+            font-size: 13px;
+            background: rgba(255,255,255,0.08);
+        }
+        .order-item.current {
+            background: rgba(255,210,0,0.2);
+            border: 1px solid #ffd200;
+        }
+        .order-item.done-pick {
+            background: rgba(74,222,128,0.15);
+            color: rgba(255,255,255,0.5);
+        }
+        .order-item .order-num {
+            font-weight: bold;
+            color: #ffd200;
+        }
+
+        /* Error toast */
+        .toast {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-100px);
+            background: #ef4444;
+            color: #fff;
+            padding: 12px 24px;
+            border-radius: 10px;
+            font-size: 15px;
+            z-index: 2000;
+            transition: transform 0.3s;
+            white-space: nowrap;
+        }
+        .toast.show { transform: translateX(-50%) translateY(0); }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Easy Seat</h1>
+
+        <!-- Section: Join -->
+        <div id="sec-join" class="section active">
+            <div class="join-form">
+                <input id="nameInput" type="text" placeholder="请输入你的名字" maxlength="20" autocomplete="off">
+                <button class="btn btn-primary" id="joinBtn" onclick="doJoin()">加入</button>
+            </div>
+            <div class="participant-list">
+                <h3 id="joinCount">已加入 (0/?)</h3>
+                <div id="joinList"></div>
+            </div>
+        </div>
+
+        <!-- Section: Waiting -->
+        <div id="sec-waiting" class="section">
+            <div class="waiting-msg">
+                <p id="waitingText">等待其他人加入...</p>
+            </div>
+            <div class="participant-list">
+                <h3 id="waitingCount">已加入 (0/?)</h3>
+                <div id="waitingList"></div>
+            </div>
+        </div>
+
+        <!-- Section: Selecting -->
+        <div id="sec-selecting" class="section">
+            <div id="turnInfo" class="turn-info other-turn"></div>
+            <div class="order-list">
+                <h3>选座顺序</h3>
+                <div id="orderList"></div>
+            </div>
+            <div class="seat-section">
+                <div class="seat-layout">
+                    <span class="side-label">临 窗</span>
+                    <div class="seat-rows-wrapper">
+                        <span class="seat-col-label">TK2</span>
+                        <div class="seat-col" id="seatRowA"></div>
+                        <div class="table-divider"><span class="table-divider-label">桌面</span></div>
+                        <div class="seat-col" id="seatRowB"></div>
+                        <span class="seat-col-label">空位/HR</span>
+                    </div>
+                    <span class="side-label">过 道</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Section: Done -->
+        <div id="sec-done" class="section">
+            <div class="result-title">选座完成!</div>
+            <div class="order-list">
+                <h3>最终顺序</h3>
+                <div id="doneOrderList"></div>
+            </div>
+            <div class="seat-layout">
+                <span class="side-label">临 窗</span>
+                <div class="seat-rows-wrapper">
+                    <span class="seat-col-label">TK2</span>
+                    <div class="seat-col" id="doneSeatRowA"></div>
+                    <div class="table-divider"><span class="table-divider-label">桌面</span></div>
+                    <div class="seat-col" id="doneSeatRowB"></div>
+                    <span class="seat-col-label">空位/HR</span>
+                </div>
+                <span class="side-label">过 道</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Lottery Overlay -->
+    <div class="lottery-overlay" id="lotteryOverlay">
+        <div class="lottery-title">抽 签 中 ...</div>
+        <div class="lottery-cards" id="lotteryCards"></div>
+    </div>
+
+    <!-- Error Toast -->
+    <div class="toast" id="toast"></div>
+
+    <script>
+        const socket = io();
+        let myName = sessionStorage.getItem('easyseat_name') || '';
+        let currentState = null;
+        let lotteryAnimating = false;
+
+        // ----- Socket Events -----
+
+        socket.on('state_update', (state) => {
+            currentState = state;
+            if (!lotteryAnimating) {
+                render(state);
+            }
+        });
+
+        socket.on('lottery_start', (data) => {
+            playLotteryAnimation(data.results);
+        });
+
+        socket.on('error', (data) => {
+            showToast(data.message);
+        });
+
+        // ----- Join -----
+
+        function doJoin() {
+            const name = document.getElementById('nameInput').value.trim();
+            if (!name) { showToast('请输入名字'); return; }
+            myName = name;
+            sessionStorage.setItem('easyseat_name', name);
+            socket.emit('join', { name: name });
+        }
+
+        document.getElementById('nameInput').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') doJoin();
+        });
+
+        // Auto-rejoin on load
+        if (myName) {
+            socket.emit('join', { name: myName });
+        }
+
+        // ----- Render -----
+
+        function render(state) {
+            const sections = ['sec-join', 'sec-waiting', 'sec-selecting', 'sec-done'];
+            sections.forEach(id => document.getElementById(id).classList.remove('active'));
+            document.getElementById('lotteryOverlay').classList.remove('active');
+
+            const joined = state.participants.some(p => p.name === myName);
+
+            if (state.phase === 'waiting' || state.phase === 'ready') {
+                if (!joined) {
+                    document.getElementById('sec-join').classList.add('active');
+                    renderJoinList(state);
+                } else {
+                    document.getElementById('sec-waiting').classList.add('active');
+                    renderWaitingList(state);
+                }
+            } else if (state.phase === 'lottery') {
+                // Overlay handles this, but show waiting underneath
+                document.getElementById('sec-waiting').classList.add('active');
+                renderWaitingList(state);
+            } else if (state.phase === 'selecting') {
+                document.getElementById('sec-selecting').classList.add('active');
+                renderSelecting(state);
+            } else if (state.phase === 'done') {
+                document.getElementById('sec-done').classList.add('active');
+                renderDone(state);
+            }
+        }
+
+        function renderJoinList(state) {
+            const count = state.participants.length;
+            document.getElementById('joinCount').textContent = `已加入 (${count}/${state.max_participants})`;
+            document.getElementById('joinList').innerHTML = state.participants.map(p =>
+                `<div class="participant-item"><span class="dot"></span>${escHtml(p.name)}</div>`
+            ).join('');
+        }
+
+        function renderWaitingList(state) {
+            const count = state.participants.length;
+            const max = state.max_participants;
+            document.getElementById('waitingCount').textContent = `已加入 (${count}/${max})`;
+            if (count >= max) {
+                document.getElementById('waitingText').innerHTML = '所有人已就位，<span class="highlight">等待管理员开始抽签</span>';
+            } else {
+                document.getElementById('waitingText').textContent = `等待其他人加入... (${count}/${max})`;
+            }
+            document.getElementById('waitingList').innerHTML = state.participants.map(p =>
+                `<div class="participant-item"><span class="dot"></span>${escHtml(p.name)}</div>`
+            ).join('');
+        }
+
+        function renderSelecting(state) {
+            const currentPicker = state.current_picker;
+            const isMyTurn = currentPicker === myName;
+            const turnInfo = document.getElementById('turnInfo');
+
+            if (isMyTurn) {
+                turnInfo.className = 'turn-info my-turn';
+                turnInfo.innerHTML = `<strong>轮到你选座了!</strong> 请点击座位`;
+            } else {
+                turnInfo.className = 'turn-info other-turn';
+                turnInfo.textContent = `当前选座: ${currentPicker} (第${state.current_turn + 1}号)`;
+            }
+
+            renderOrderList('orderList', state);
+            renderSeatLayout('seatRowA', 'seatRowB', state, isMyTurn);
+        }
+
+        function renderDone(state) {
+            renderOrderList('doneOrderList', state);
+            renderSeatLayout('doneSeatRowA', 'doneSeatRowB', state, false);
+        }
+
+        function renderOrderList(containerId, state) {
+            const container = document.getElementById(containerId);
+            container.innerHTML = state.lottery_result.map((name, i) => {
+                let cls = 'order-item';
+                if (state.phase === 'selecting') {
+                    if (i < state.current_turn) cls += ' done-pick';
+                    else if (i === state.current_turn) cls += ' current';
+                }
+                return `<span class="${cls}"><span class="order-num">${i + 1}</span> ${escHtml(name)}</span>`;
+            }).join('');
+        }
+
+        function renderSeatLayout(rowAId, rowBId, state, clickable) {
+            const rowA = document.getElementById(rowAId);
+            const rowB = document.getElementById(rowBId);
+            rowA.innerHTML = '';
+            rowB.innerHTML = '';
+
+            for (let i = 0; i < 10; i++) {
+                const seat = document.createElement('div');
+                seat.className = 'seat';
+                const occupant = state.seats[i];
+                const seatNum = i + 1;
+
+                if (occupant) {
+                    if (occupant === myName) {
+                        seat.classList.add('seat--mine');
+                    } else {
+                        seat.classList.add('seat--occupied');
+                    }
+                    seat.innerHTML = `<span class="seat-label">座${seatNum}</span><span class="seat-name">${escHtml(occupant)}</span>`;
+                } else if (clickable && state.phase === 'selecting') {
+                    seat.classList.add('seat--clickable');
+                    seat.innerHTML = `<span class="seat-label">座${seatNum}</span><span style="font-size:20px">?</span>`;
+                    seat.onclick = () => selectSeat(i);
+                } else if (state.phase === 'selecting') {
+                    seat.classList.add('seat--available');
+                    seat.innerHTML = `<span class="seat-label">座${seatNum}</span><span style="font-size:20px">?</span>`;
+                } else {
+                    seat.classList.add('seat--disabled');
+                    seat.innerHTML = `<span class="seat-label">座${seatNum}</span><span style="color:rgba(255,255,255,0.2)">空</span>`;
+                }
+
+                if (i < 5) rowA.appendChild(seat);
+                else rowB.appendChild(seat);
+            }
+        }
+
+        function selectSeat(index) {
+            socket.emit('select_seat', { seat_index: index });
+        }
+
+        // ----- Lottery Animation -----
+
+        function playLotteryAnimation(results) {
+            lotteryAnimating = true;
+            const overlay = document.getElementById('lotteryOverlay');
+            const cardsContainer = document.getElementById('lotteryCards');
+            overlay.classList.add('active');
+
+            // Create cards for each participant
+            cardsContainer.innerHTML = '';
+            const cards = results.map(r => {
+                const card = document.createElement('div');
+                card.className = 'lottery-card';
+                card.innerHTML = `
+                    <div class="card-name">${escHtml(r.name)}</div>
+                    <div class="card-number">?</div>
+                `;
+                cardsContainer.appendChild(card);
+                return {
+                    element: card,
+                    numberEl: card.querySelector('.card-number'),
+                    name: r.name,
+                    finalOrder: r.order,
+                };
+            });
+
+            // Phase A: All numbers cycling (6 seconds)
+            const intervals = cards.map(card => {
+                return setInterval(() => {
+                    card.numberEl.textContent = Math.floor(Math.random() * currentState.max_participants) + 1;
+                }, 60);
+            });
+
+            // Phase B: Reveal one by one, sorted by order
+            const revealOrder = [...cards].sort((a, b) => a.finalOrder - b.finalOrder);
+
+            setTimeout(() => {
+                revealSequentially(revealOrder, intervals, cards, 0);
+            }, 5000);
+        }
+
+        function revealSequentially(revealOrder, intervals, allCards, index) {
+            if (index >= revealOrder.length) {
+                // Animation complete
+                setTimeout(() => {
+                    lotteryAnimating = false;
+                    document.getElementById('lotteryOverlay').classList.remove('active');
+                    if (currentState) render(currentState);
+                }, 2000);
+                return;
+            }
+
+            const card = revealOrder[index];
+            // Find interval index in original cards array
+            const origIndex = allCards.indexOf(card);
+            clearInterval(intervals[origIndex]);
+
+            card.element.classList.add('revealing');
+
+            // Slow reveal: decreasing speed random numbers
+            const speeds = [150, 200, 300, 450, 650];
+            let step = 0;
+
+            function tick() {
+                if (step < speeds.length) {
+                    card.numberEl.textContent = Math.floor(Math.random() * currentState.max_participants) + 1;
+                    step++;
+                    setTimeout(tick, speeds[step - 1]);
+                } else {
+                    // Final reveal
+                    card.numberEl.textContent = card.finalOrder;
+                    card.element.classList.remove('revealing');
+                    card.element.classList.add('revealed');
+                    setTimeout(() => {
+                        revealSequentially(revealOrder, intervals, allCards, index + 1);
+                    }, 500);
+                }
+            }
+            tick();
+        }
+
+        // ----- Utils -----
+
+        function escHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.add('show');
+            setTimeout(() => toast.classList.remove('show'), 3000);
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Easy Seat - 管理面板</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e, #16213e, #0f3460);
+            color: #fff;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .container {
+            width: 100%;
+            max-width: 700px;
+            padding: 20px;
+        }
+        h1 {
+            text-align: center;
+            font-size: 24px;
+            margin: 20px 0;
+            color: #e94560;
+        }
+
+        /* Phase Badge */
+        .phase-bar {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+        .phase-badge {
+            padding: 8px 20px;
+            border-radius: 20px;
+            font-size: 15px;
+            font-weight: bold;
+        }
+        .phase-waiting { background: rgba(59,130,246,0.3); border: 1px solid #3b82f6; }
+        .phase-ready { background: rgba(74,222,128,0.3); border: 1px solid #4ade80; }
+        .phase-lottery { background: rgba(255,210,0,0.3); border: 1px solid #ffd200; }
+        .phase-selecting { background: rgba(233,69,96,0.3); border: 1px solid #e94560; }
+        .phase-done { background: rgba(168,85,247,0.3); border: 1px solid #a855f7; }
+        .participant-count { color: rgba(255,255,255,0.7); font-size: 15px; }
+
+        /* Panel */
+        .panel {
+            background: rgba(255,255,255,0.05);
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 16px;
+            backdrop-filter: blur(10px);
+        }
+        .panel h3 {
+            font-size: 16px;
+            color: rgba(255,255,255,0.6);
+            margin-bottom: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        /* Table */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th {
+            text-align: left;
+            padding: 8px 12px;
+            color: rgba(255,255,255,0.5);
+            font-size: 13px;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        td {
+            padding: 10px 12px;
+            font-size: 15px;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+        }
+        tr:last-child td { border-bottom: none; }
+        .empty-row {
+            text-align: center;
+            color: rgba(255,255,255,0.3);
+            padding: 20px;
+        }
+
+        /* Buttons */
+        .btn-bar {
+            display: flex;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+        .btn {
+            flex: 1;
+            padding: 14px;
+            border: none;
+            border-radius: 10px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        .btn:disabled { opacity: 0.3; cursor: not-allowed; }
+        .btn-lottery {
+            background: linear-gradient(135deg, #f7971e, #ffd200);
+            color: #1a1a2e;
+        }
+        .btn-lottery:not(:disabled):hover { box-shadow: 0 4px 20px rgba(255,210,0,0.4); }
+        .btn-reset {
+            background: rgba(239,68,68,0.2);
+            color: #ef4444;
+            border: 1px solid rgba(239,68,68,0.3);
+        }
+        .btn-reset:not(:disabled):hover { background: rgba(239,68,68,0.3); }
+
+        /* Seat Layout */
+        .seat-layout {
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0;
+        }
+        .side-label {
+            color: rgba(255,255,255,0.3);
+            font-size: 12px;
+            letter-spacing: 6px;
+            padding: 8px 0;
+        }
+        .seat-rows-wrapper {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex: 1;
+            justify-content: center;
+        }
+        .seat-col-label {
+            writing-mode: vertical-rl;
+            text-orientation: upright;
+            color: rgba(255,255,255,0.25);
+            font-size: 10px;
+            letter-spacing: 3px;
+            flex-shrink: 0;
+            padding-left: 4px;
+        }
+        .seat-col {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+        .table-divider {
+            flex-shrink: 0;
+            width: 2px;
+            align-self: stretch;
+            background: linear-gradient(180deg, transparent, rgba(255,255,255,0.15), transparent);
+            position: relative;
+        }
+        .table-divider-label {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            writing-mode: vertical-rl;
+            text-orientation: upright;
+            color: rgba(255,255,255,0.2);
+            font-size: 11px;
+            letter-spacing: 3px;
+            background: rgba(15, 12, 41, 0.9);
+            padding: 4px 0;
+        }
+        .seat {
+            width: 72px;
+            height: 64px;
+            border-radius: 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            border: 1px solid rgba(255,255,255,0.1);
+            background: rgba(255,255,255,0.03);
+        }
+        .seat .seat-label { font-size: 10px; color: rgba(255,255,255,0.4); margin-bottom: 2px; }
+        .seat .seat-name { font-size: 11px; }
+        .seat--occupied {
+            background: rgba(74,222,128,0.12);
+            border-color: rgba(74,222,128,0.3);
+        }
+        .seat--empty {
+            background: rgba(255,255,255,0.02);
+            border-color: rgba(255,255,255,0.06);
+        }
+
+        /* Toast */
+        .toast {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%) translateY(-100px);
+            background: #ef4444;
+            color: #fff;
+            padding: 12px 24px;
+            border-radius: 10px;
+            font-size: 15px;
+            z-index: 2000;
+            transition: transform 0.3s;
+        }
+        .toast.show { transform: translateX(-50%) translateY(0); }
+
+        /* Phase names */
+        .phase-text-waiting::after { content: '等待加入'; }
+        .phase-text-ready::after { content: '等待摇号'; }
+        .phase-text-lottery::after { content: '摇号中'; }
+        .phase-text-selecting::after { content: '选座中'; }
+        .phase-text-done::after { content: '已完成'; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Easy Seat 管理面板</h1>
+
+        <!-- Phase & Count -->
+        <div class="phase-bar">
+            <span id="phaseBadge" class="phase-badge phase-waiting">等待加入</span>
+            <span id="countBadge" class="participant-count">0/? 人</span>
+        </div>
+
+        <!-- Control Buttons -->
+        <div class="btn-bar">
+            <button class="btn btn-lottery" id="btnLottery" disabled onclick="startLottery()">开始摇号</button>
+            <button class="btn btn-reset" id="btnReset" onclick="doReset()">重置</button>
+        </div>
+
+        <!-- Participant Table -->
+        <div class="panel">
+            <h3>参与者</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>名字</th>
+                        <th>顺序</th>
+                        <th>座位</th>
+                    </tr>
+                </thead>
+                <tbody id="participantTable">
+                    <tr><td colspan="4" class="empty-row">暂无人加入</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Seat Map -->
+        <div class="panel">
+            <h3>座位图</h3>
+            <div class="seat-layout">
+                <span class="side-label">临 窗</span>
+                <div class="seat-rows-wrapper">
+                    <span class="seat-col-label">TK2</span>
+                    <div class="seat-col" id="seatRowA"></div>
+                    <div class="table-divider"><span class="table-divider-label">桌面</span></div>
+                    <div class="seat-col" id="seatRowB"></div>
+                    <span class="seat-col-label">空位/HR</span>
+                </div>
+                <span class="side-label">过 道</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+        const socket = io();
+
+        const PHASE_LABELS = {
+            waiting: '等待加入',
+            ready: '等待摇号',
+            lottery: '摇号中',
+            selecting: '选座中',
+            done: '已完成',
+        };
+
+        socket.on('state_update', render);
+        socket.on('error', (data) => showToast(data.message));
+
+        function render(state) {
+            // Phase badge
+            const badge = document.getElementById('phaseBadge');
+            badge.className = `phase-badge phase-${state.phase}`;
+            badge.textContent = PHASE_LABELS[state.phase] || state.phase;
+
+            // Count
+            document.getElementById('countBadge').textContent = `${state.participants.length}/${state.max_participants} 人`;
+
+            // Buttons
+            document.getElementById('btnLottery').disabled = state.phase !== 'ready';
+
+            // Participant table
+            const tbody = document.getElementById('participantTable');
+            if (state.participants.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="4" class="empty-row">暂无人加入</td></tr>';
+            } else {
+                // Build a seat lookup: name -> seat number
+                const seatMap = {};
+                state.seats.forEach((name, i) => {
+                    if (name) seatMap[name] = `座${i + 1}`;
+                });
+
+                tbody.innerHTML = state.participants.map((p, i) => {
+                    const order = p.order != null ? `第${p.order}号` : '-';
+                    const seat = seatMap[p.name] || '-';
+                    return `<tr>
+                        <td>${i + 1}</td>
+                        <td>${escHtml(p.name)}</td>
+                        <td>${order}</td>
+                        <td>${seat}</td>
+                    </tr>`;
+                }).join('');
+            }
+
+            // Seat layout
+            renderSeats(state);
+        }
+
+        function renderSeats(state) {
+            const rowA = document.getElementById('seatRowA');
+            const rowB = document.getElementById('seatRowB');
+            rowA.innerHTML = '';
+            rowB.innerHTML = '';
+
+            for (let i = 0; i < 10; i++) {
+                const seat = document.createElement('div');
+                const occupant = state.seats[i];
+                const seatNum = i + 1;
+
+                if (occupant) {
+                    seat.className = 'seat seat--occupied';
+                    seat.innerHTML = `<span class="seat-label">座${seatNum}</span><span class="seat-name">${escHtml(occupant)}</span>`;
+                } else {
+                    seat.className = 'seat seat--empty';
+                    seat.innerHTML = `<span class="seat-label">座${seatNum}</span><span class="seat-name" style="color:rgba(255,255,255,0.15)">空</span>`;
+                }
+
+                if (i < 5) rowA.appendChild(seat);
+                else rowB.appendChild(seat);
+            }
+        }
+
+        function startLottery() {
+            socket.emit('admin_start_lottery');
+        }
+
+        function doReset() {
+            if (confirm('确定要重置吗? 所有数据将被清除。')) {
+                socket.emit('admin_reset');
+            }
+        }
+
+        function escHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.textContent = msg;
+            toast.classList.add('show');
+            setTimeout(() => toast.classList.remove('show'), 3000);
+        }
+    </script>
+</body>
+</html>
